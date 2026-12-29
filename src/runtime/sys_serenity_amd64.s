@@ -282,19 +282,9 @@ TEXT runtime·clone(SB),NOSPLIT,$56
 
 TEXT threadStart<>(SB),NOSPLIT|NOFRAME,$0
 	MOVQ	0(SP), R12
-	// Unlike on Linux, a new thread does not inherit the signal mask that
-	// newosproc set. Block all signals until minit has set up gsignal.
-	MOVQ	DI, R13 // m
-	MOVL	$-1, 0(SP)
-	MOVL	$2, DX // SIG_SETMASK
-	MOVQ	SP, DI
-	XORL	BX, BX
-	MOVL	$SC_sigprocmask, AX
-	MOVQ	SI, R15 // g
-	SYSCALL
-	MOVQ	R13, DI
-	MOVQ	R15, SI
 	ADDQ	$16, SP
+	// As on Linux, the new thread inherits the signal mask that newosproc
+	// set, so all signals are blocked until minit has set up gsignal.
 	MOVL	$SC_gettid, AX
 	SYSCALL
 	MOVQ	AX, m_procid(DI)
