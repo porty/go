@@ -31,6 +31,9 @@ const (
 // Splice gets a pipe buffer from the pool or creates a new one if needed, to serve as a buffer for the data transfer.
 // src and dst must both be stream-oriented sockets.
 func Splice(dst, src *FD, remain int64) (written int64, handled bool, err error) {
+	if runtime.GOOS == "serenity" {
+		return 0, false, syscall.ENOSYS
+	}
 	p, err := getPipe()
 	if err != nil {
 		return 0, false, err

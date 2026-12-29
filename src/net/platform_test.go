@@ -29,7 +29,7 @@ func testableNetwork(network string) bool {
 		}
 	case "unixgram":
 		switch runtime.GOOS {
-		case "windows":
+		case "windows", "serenity": // Serenity LocalSocket only implements streams.
 			return false
 		default:
 			return supportsUnixSocket()
@@ -38,7 +38,7 @@ func testableNetwork(network string) bool {
 		return supportsUnixSocket()
 	case "unixpacket":
 		switch runtime.GOOS {
-		case "aix", "android", "darwin", "ios", "plan9", "windows":
+		case "aix", "android", "darwin", "ios", "plan9", "serenity", "windows":
 			return false
 		}
 	}
