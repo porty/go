@@ -10,6 +10,7 @@ import (
 	"internal/poll"
 	"io"
 	"os"
+	"runtime"
 	"strconv"
 	"sync"
 	"syscall"
@@ -17,6 +18,9 @@ import (
 )
 
 func TestSplice(t *testing.T) {
+	if runtime.GOOS == "serenity" {
+		t.Skip("Serenity has no splice system call")
+	}
 	t.Run("tcp-to-tcp", func(t *testing.T) { testSplice(t, "tcp", "tcp") })
 	if !testableNetwork("unixgram") {
 		t.Skip("skipping unix-to-tcp tests")

@@ -6,7 +6,8 @@
 
 package net
 
-// Always true except for workstation and client versions of Windows
+import "runtime"
+
 func supportsSendfile() bool {
-	return true
+	return runtime.GOOS != "serenity"
 }

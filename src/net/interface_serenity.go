@@ -70,7 +70,7 @@ func interfaceAddrTable(ifi *Interface) ([]Addr, error) {
 		if ifi != nil && ifi.Index != i+1 {
 			continue
 		}
-		if ip, mask := ParseIP(a.Address).To4(), ParseIP(a.Netmask).To4(); ip != nil && mask != nil {
+		if ip, mask := ParseIP(a.Address), ParseIP(a.Netmask).To4(); ip != nil && mask != nil {
 			out = append(out, &IPNet{IP: ip, Mask: IPMask(mask)})
 		}
 	}

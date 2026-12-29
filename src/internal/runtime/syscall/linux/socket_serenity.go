@@ -35,6 +35,11 @@ func socketSyscall(num, a, b, c, d, e, f uintptr) int {
 		if a != 1 && a != 2 {
 			return -97
 		} // EAFNOSUPPORT
+		// Serenity selects TCP or UDP by type alone. Reject other protocols
+		// so probes for MPTCP do not mistake ordinary TCP for support.
+		if a == 2 && c != 0 && (b&255 == 1 && c != 6 || b&255 == 2 && c != 17) {
+			return -93
+		}
 		if a == 1 && b&255 != 1 {
 			return -94
 		} // LocalSocket only implements streams
