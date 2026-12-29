@@ -307,7 +307,7 @@ TEXT threadStart<>(SB),NOSPLIT|NOFRAME,$0
 	CALL	R12
 	INT	$3
 
-// No cgo, vDSO, asynchronous preemption or CPU profiling yet.
+// No cgo, vDSO or CPU profiling yet.
 TEXT runtime·sched_getaffinity(SB),NOSPLIT,$0
 	MOVL	$-38, ret+24(FP)
 	RET
