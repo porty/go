@@ -40,6 +40,8 @@ func mmap(a, b, c, d, e, f uintptr) int {
 func Syscall6(num, a, b, c, d, e, f uintptr) (uintptr, uintptr, uintptr) {
 	var r int
 	switch num {
+	case 20, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 288:
+		r = socketSyscall(num, a, b, c, d, e, f)
 	case 9:
 		r = mmap(a, b, c, d, e, f)
 	case 10:
