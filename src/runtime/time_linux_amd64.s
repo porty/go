@@ -7,6 +7,9 @@
 #include "go_asm.h"
 #include "go_tls.h"
 #include "textflag.h"
+#ifdef GOOS_serenity
+#include "sysnum_serenity_amd64.h"
+#endif
 
 #define SYS_clock_gettime	228
 
@@ -86,12 +89,24 @@ ret:
 	RET
 
 fallback:
-	MOVQ	$SYS_clock_gettime, AX
+#ifdef GOOS_serenity
+	MOVQ DI, DX
+	MOVQ SI, DI
+	MOVQ $SC_clock_gettime, AX
+#else
+	MOVQ $SYS_clock_gettime, AX
+#endif
 	SYSCALL
 
 	MOVL	$1, DI // CLOCK_MONOTONIC
 	LEAQ	0(SP), SI
-	MOVQ	$SYS_clock_gettime, AX
+#ifdef GOOS_serenity
+	MOVQ DI, DX
+	MOVQ SI, DI
+	MOVQ $SC_clock_gettime, AX
+#else
+	MOVQ $SYS_clock_gettime, AX
+#endif
 	SYSCALL
 
 	JMP	ret

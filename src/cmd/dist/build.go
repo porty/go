@@ -96,6 +96,7 @@ var okgoos = []string{
 	"wasip1",
 	"linux",
 	"android",
+	"serenity",
 	"solaris",
 	"freebsd",
 	"nacl", // keep;
@@ -1090,6 +1091,7 @@ var unixOS = map[string]bool{
 	"linux":     true,
 	"netbsd":    true,
 	"openbsd":   true,
+	"serenity":  true,
 	"solaris":   true,
 }
 
@@ -1099,7 +1101,7 @@ func matchtag(tag string) bool {
 	case "gc", "cmd_go_bootstrap", "go1.1":
 		return true
 	case "linux":
-		return goos == "linux" || goos == "android"
+		return goos == "linux" || goos == "android" || goos == "serenity"
 	case "solaris":
 		return goos == "solaris" || goos == "illumos"
 	case "darwin":
@@ -1124,7 +1126,7 @@ func shouldbuild(file, pkg string) bool {
 	name := filepath.Base(file)
 	excluded := func(list []string, ok string) bool {
 		for _, x := range list {
-			if x == ok || (ok == "android" && x == "linux") || (ok == "illumos" && x == "solaris") || (ok == "ios" && x == "darwin") {
+			if x == ok || ((ok == "android" || ok == "serenity") && x == "linux") || (ok == "illumos" && x == "solaris") || (ok == "ios" && x == "darwin") {
 				continue
 			}
 			i := strings.Index(name, x)
@@ -1827,6 +1829,7 @@ var cgoEnabled = map[string]bool{
 	"plan9/386":       false,
 	"plan9/amd64":     false,
 	"plan9/arm":       false,
+	"serenity/amd64":  false,
 	"solaris/amd64":   true,
 	"windows/386":     true,
 	"windows/amd64":   true,

@@ -1,0 +1,354 @@
+// Copyright 2026 The Go Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package linux
+
+import "unsafe"
+
+const currentDir = ^uintptr(99)
+
+//go:nosplit
+func pathLen(p uintptr) uintptr {
+	var n uintptr
+	if p != 0 {
+		for *(*byte)(unsafe.Pointer(p + n)) != 0 {
+			n++
+		}
+	}
+	return n
+}
+
+//go:nosplit
+func openFlags(f uintptr) uintptr {
+	return (f & 3) + 1 | (f&0xfc0)>>3 | (f&0x30000)>>7 | (f&0x80000)>>8 | (f&0x1000)<<1
+}
+
+// Convert Serenity's stat (16-bit mode before nlink) to syscall.Stat_t.
+//
+//go:nosplit
+func statFile(fd, path, out, flags uintptr) int {
+	var st [16]uintptr
+	var r int
+	if path == 0 || (flags&0x1000 != 0 && pathLen(path) == 0) {
+		r = native(SC_fstat, fd, ptr(unsafe.Pointer(&st)), 0, 0)
+	} else {
+		p := [4]uintptr{path, pathLen(path), ptr(unsafe.Pointer(&st)), uint32word(fd) | ((1 - (flags >> 8 & 1)) << 32)}
+		r = native(SC_stat, ptr(unsafe.Pointer(&p)), 0, 0, 0)
+	}
+	if r < 0 {
+		return r
+	}
+	dst := (*[18]uintptr)(unsafe.Pointer(out))
+	dst[0], dst[1], dst[2] = st[0], st[1], st[3]
+	dst[3], dst[4] = st[2]&0xffff|st[4]<<32, st[4]>>32
+	for i := 5; i < 16; i++ {
+		dst[i] = st[i]
+	}
+	dst[16], dst[17] = 0, 0
+	return 0
+}
+
+//go:nosplit
+func uint32word(v uintptr) uintptr { return uintptr(uint32(v)) }
+
+//go:nosplit
+func waitChild(pid, status, options uintptr) int {
+	var info [12]int32
+	id := uintptr(2)
+	if int32(pid) == -1 {
+		id = 1
+	}
+	p := [3]uintptr{id | pid<<32, ptr(unsafe.Pointer(&info)), options | 4}
+	if r := native(SC_waitid, ptr(unsafe.Pointer(&p)), 0, 0, 0); r < 0 {
+		return r
+	}
+	if status != 0 {
+		s := info[8]
+		if info[1] == 0 {
+			s <<= 8
+		}
+		*(*int32)(unsafe.Pointer(status)) = s
+	}
+	return int(info[3])
+}
+
+// The caller has forked, so it can assemble argv and envp without allocating
+// Go storage or taking locks shared with other goroutines.
+//
+//go:nosplit
+func execFile(path, argv, env uintptr) int {
+	const size = 1 << 20
+	m := [8]uintptr{0, size, 0, 3 | 0x22<<32, 0xffffffff}
+	base := native(SC_mmap, ptr(unsafe.Pointer(&m)), 0, 0, 0)
+	if base < 0 {
+		return base
+	}
+	p := [6]uintptr{path, pathLen(path)}
+	pos := uintptr(base)
+	r := -7 // E2BIG
+	for i := 2; i <= 4; i += 2 {
+		p[i] = pos
+		for {
+			item := *(*uintptr)(unsafe.Pointer(argv))
+			if item == 0 {
+				break
+			}
+			if pos+16 > uintptr(base)+size {
+				native(SC_munmap, uintptr(base), size, 0, 0)
+				return r
+			}
+			*(*[2]uintptr)(unsafe.Pointer(pos)) = [2]uintptr{item, pathLen(item)}
+			pos += 16
+			argv += 8
+			p[i+1]++
+		}
+		argv = env
+	}
+	r = native(SC_execve, ptr(unsafe.Pointer(&p)), 0, 0, 0)
+	native(SC_munmap, uintptr(base), size, 0, 0)
+	return r
+}
+
+//go:nosplit
+func fileSyscall(num, a, b, c, d, e, f uintptr) int {
+	var p [6]uintptr
+	switch num {
+	case 0: // read
+		return native(SC_read, a, b, c, 0)
+	case 1: // write
+		return native(SC_write, a, b, c, 0)
+	case 2, 257: // open, openat
+		if num == 2 {
+			a, b, c, d = currentDir, a, b, c
+		}
+		p[0] = a
+		p[1] = b
+		p[2] = pathLen(b)
+		p[3] = openFlags(c) | d<<32
+		return native(SC_open, ptr(unsafe.Pointer(&p)), 0, 0, 0)
+	case 3: // close
+		return native(SC_close, a, 0, 0, 0)
+	case 4, 6: // stat, lstat
+		return statFile(currentDir, a, b, (num-4)<<7)
+	case 5: // fstat
+		return statFile(a, 0, b, 0)
+	case 262: // newfstatat
+		return statFile(a, b, c, d)
+	case 7, 271: // poll, ppoll
+		p[0], p[1] = a, b
+		if num == 271 {
+			if d != 0 {
+				return -38
+			}
+			p[2] = c
+		} else if int32(c) >= 0 {
+			ms := uint32word(c)
+			p[4], p[5] = ms/1000, (ms%1000)*1000000
+			p[2] = ptr(unsafe.Pointer(&p[4]))
+		}
+		return native(SC_poll, ptr(unsafe.Pointer(&p)), 0, 0, 0)
+	case 8:
+		off := b
+		if r := native(SC_lseek, a, ptr(unsafe.Pointer(&off)), c, 0); r < 0 {
+			return r
+		}
+		return int(off)
+	case 17: // pread64
+		return native(SC_pread, a, b, c, d)
+	case 18: // pwrite64
+		v := [2]uintptr{b, c}
+		return native(SC_pwritev, a, ptr(unsafe.Pointer(&v)), 1, d)
+	case 21, 269, 439: // access, faccessat, faccessat2
+		if num == 21 {
+			a, b, c, d = currentDir, a, b, 0
+		}
+		p[0] = a
+		p[1] = b
+		p[2] = pathLen(b)
+		// Serenity AT_EACCESS is 0x400, Linux uses 0x200.
+		if d&0x200 != 0 {
+			d = d&^0x200 | 0x400
+		}
+		p[3] = uint32word(c) | d<<32
+		return native(SC_faccessat, ptr(unsafe.Pointer(&p)), 0, 0, 0)
+	case 22, 293: // pipe, pipe2
+		return native(SC_pipe, a, openFlags(b)&0x900, 0, 0)
+	case 32: // dup
+		return native(SC_fcntl, a, 0, 0, 0)
+	case 33, 292: // dup2, dup3
+		r := native(SC_dup2, a, b, 0, 0)
+		if r >= 0 && c&0x80000 != 0 {
+			r = native(SC_fcntl, b, 2, 1, 0)
+		}
+		if r < 0 {
+			return r
+		}
+		return int(b)
+	case 39: // getpid
+		return native(SC_getpid, 0, 0, 0, 0)
+	case 56: // clone
+		if a&0x1000 != 0 || b != 0 {
+			return -38
+		}
+		return native(SC_fork, 0, 0, 0, 0)
+	case 60, 231: // exit, exit_group
+		return native(SC_exit, a, 0, 0, 0)
+	case 186: // gettid
+		return native(SC_gettid, 0, 0, 0, 0)
+	case 59: // execve
+		return execFile(a, b, c)
+	case 61: // wait4
+		return waitChild(a, b, c)
+	case 62: // kill
+		return native(SC_kill, a, b, 0, 0)
+	case 72: // fcntl
+		if b == 1030 {
+			b = 9
+		} else if b > 4 {
+			return -38
+		}
+		if b == 4 {
+			c = openFlags(c) &^ 3
+		}
+		r := native(SC_fcntl, a, b, c, 0)
+		if r >= 0 && b == 3 {
+			return ((r & 3) - 1) | (r&0x1f8)<<3 | (r&0x600)<<7 | (r&0x800)<<8
+		}
+		return r
+	case 73: // flock via whole-file fcntl record locks
+		switch b &^ 4 {
+		case 1:
+			p[0] = 0
+		case 2:
+			p[0] = 1
+		case 8:
+			p[0] = 2
+		default:
+			return -22
+		}
+		cmd := uintptr(8)
+		if b&4 != 0 {
+			cmd = 7
+		}
+		return native(SC_fcntl, a, cmd, ptr(unsafe.Pointer(&p)), 0)
+	case 74, 75: // fsync, fdatasync
+		return native(SC_fsync, a, 0, 0, 0)
+	case 77: // ftruncate
+		return native(SC_ftruncate, a, b, 0, 0)
+	case 79: // getcwd
+		r := native(SC_getcwd, a, b, 0, 0)
+		if r > int(b) {
+			return -34
+		}
+		return r
+	case 80: // chdir
+		return native(SC_chdir, a, pathLen(a), 0, 0)
+	case 81: // fchdir
+		return native(SC_fchdir, a, 0, 0, 0)
+	case 82, 264: // rename, renameat
+		if num == 82 {
+			a, b, c, d = currentDir, a, currentDir, b
+		}
+		p[0] = a
+		p[1] = b
+		p[2] = pathLen(b)
+		p[3] = c
+		p[4] = d
+		p[5] = pathLen(d)
+		return native(SC_rename, ptr(unsafe.Pointer(&p)), 0, 0, 0)
+	case 83, 258: // mkdir, mkdirat
+		if num == 83 {
+			a, b, c = currentDir, a, b
+		}
+		return native(SC_mkdir, a, b, pathLen(b), c)
+	case 84, 87, 263: // rmdir, unlink, unlinkat
+		if num != 263 {
+			a, b, c = currentDir, a, 0
+			if num == 84 {
+				c = 0x200
+			}
+		}
+		return native(SC_unlink, a, b, pathLen(b), c)
+	case 86, 265: // link, linkat
+		if num == 265 {
+			if int32(a) != -100 || int32(c) != -100 || e != 0 {
+				return -38
+			}
+			a, b = b, d
+		}
+		p[0] = a
+		p[1] = pathLen(a)
+		p[2] = b
+		p[3] = pathLen(b)
+		return native(SC_link, ptr(unsafe.Pointer(&p)), 0, 0, 0)
+	case 88, 266: // symlink, symlinkat
+		if num == 88 {
+			b, c = currentDir, b
+		}
+		p[0] = a
+		p[1] = pathLen(a)
+		p[2] = c
+		p[3] = pathLen(c)
+		p[4] = b
+		return native(SC_symlink, ptr(unsafe.Pointer(&p)), 0, 0, 0)
+	case 89, 267: // readlink, readlinkat
+		if num == 89 {
+			a, b, c, d = currentDir, a, b, c
+		}
+		p[0] = b
+		p[1] = pathLen(b)
+		p[2] = c
+		p[3] = d
+		p[4] = a
+		r := native(SC_readlink, ptr(unsafe.Pointer(&p)), 0, 0, 0)
+		if r > int(d) {
+			return int(d)
+		}
+		return r
+	case 90, 268: // chmod, fchmodat
+		if num == 90 {
+			a, b, c = currentDir, a, b
+		}
+		p[0] = a
+		p[1] = b
+		p[2] = pathLen(b)
+		p[3] = c | 1<<32
+		return native(SC_chmod, ptr(unsafe.Pointer(&p)), 0, 0, 0)
+	case 91: // fchmod
+		return native(SC_fchmod, a, b, 0, 0)
+	case 95: // umask
+		return native(SC_umask, a, 0, 0, 0)
+	case 102: // getuid
+		return native(SC_getuid, 0, 0, 0, 0)
+	case 104: // getgid
+		return native(SC_getgid, 0, 0, 0, 0)
+	case 107: // geteuid
+		return native(SC_geteuid, 0, 0, 0, 0)
+	case 108: // getegid
+		return native(SC_getegid, 0, 0, 0, 0)
+	case 109: // setpgid
+		return native(SC_setpgid, a, b, 0, 0)
+	case 110: // getppid
+		return native(SC_getppid, 0, 0, 0, 0)
+	case 112: // setsid
+		return native(SC_setsid, 0, 0, 0, 0)
+	case 217: // getdents64
+		return native(SC_get_dir_entries, a, b, c, 0)
+	case 280: // utimensat
+		p[0] = a
+		p[1] = b
+		p[2] = pathLen(b)
+		p[3] = c
+		p[4] = d
+		return native(SC_utimensat, ptr(unsafe.Pointer(&p)), 0, 0, 0)
+	case 285: // fallocate
+		if b != 0 {
+			return -95
+		}
+		return native(SC_posix_fallocate, a, c, d, 0)
+	case 318: // getrandom
+		return native(SC_getrandom, a, b, c, 0)
+	}
+	return -38
+}

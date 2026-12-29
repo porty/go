@@ -1810,7 +1810,7 @@ func asmbElf(ctxt *Link) {
 		Segtext.Filelen += uint64(o)
 	}
 
-	if !*FlagD { // -d suppresses dynamic loader format
+	if !*FlagD && buildcfg.GOOS != "serenity" {
 		// interpreter
 		sh := elfshname(".interp")
 
@@ -2269,7 +2269,7 @@ elfobj:
 	a += int64(elfwritehdr(ctxt.Out))
 	a += int64(elfwritephdrs(ctxt.Out))
 	a += int64(elfwriteshdrs(ctxt.Out))
-	if !*FlagD {
+	if !*FlagD && buildcfg.GOOS != "serenity" {
 		a += int64(elfwriteinterp(ctxt.Out))
 	}
 	if ctxt.IsMIPS() {

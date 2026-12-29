@@ -319,7 +319,9 @@ func sysauxv(auxv []uintptr) (pairs int) {
 		}
 
 		archauxv(tag, val)
-		vdsoauxv(tag, val)
+		if GOOS != "serenity" { // AT_EXE_SIZE overlaps Linux AT_SYSINFO_EHDR.
+			vdsoauxv(tag, val)
+		}
 	}
 	return i / 2
 }
@@ -735,6 +737,10 @@ var perThreadSyscall perThreadSyscallArgs
 //go:linkname syscall_runtime_doAllThreadsSyscall syscall.runtime_doAllThreadsSyscall
 //go:uintptrescapes
 func syscall_runtime_doAllThreadsSyscall(trap, a1, a2, a3, a4, a5, a6 uintptr) (r1, r2, err uintptr) {
+	if GOOS == "serenity" {
+		// This Linux implementation depends on realtime signals.
+		return ^uintptr(0), 0, 38 // ENOSYS
+	}
 	if iscgo {
 		// In cgo, we are not aware of threads created in C, so this approach will not work.
 		panic("doAllThreadsSyscall not supported with cgo enabled")

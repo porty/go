@@ -73,12 +73,6 @@ func Lstat(path string, stat *Stat_t) (err error) {
 
 //sys	futimesat(dirfd int, path string, times *[2]Timeval) (err error)
 
-// Accessed via assembly in x/sys/unix.
-//
-//go:noescape
-//go:linkname gettimeofday
-func gettimeofday(tv *Timeval) (err Errno)
-
 func Gettimeofday(tv *Timeval) (err error) {
 	errno := gettimeofday(tv)
 	if errno != 0 {

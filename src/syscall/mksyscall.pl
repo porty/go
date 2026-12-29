@@ -144,6 +144,9 @@ while(<>) {
 	# Go function header.
 	my $out_decl = @out ? sprintf(" (%s)", join(', ', @out)) : "";
 	$text .= sprintf "func %s(%s)%s {\n", $func, join(', ', @in), $out_decl;
+	if ($tags eq "linux,amd64" && $func eq "Close") {
+		$text .= "\tforgetDirectory(fd)\n";
+	}
 
 	# Disable ptrace on iOS.
 	if ($darwin && $func =~ /^ptrace(Ptr)?$/) {
