@@ -774,6 +774,10 @@ func recvmsgRaw(fd int, p, oob []byte, flags int, rsa *RawSockaddrAny) (n, oobn 
 		iov.SetLen(len(p))
 	}
 	var dummy byte
+	// Serenity validates the buffer address even for an empty datagram.
+	if runtime.GOOS == "serenity" && len(p) == 0 {
+		iov.Base = &dummy
+	}
 	if len(oob) > 0 {
 		if len(p) == 0 {
 			var sockType int
@@ -859,6 +863,10 @@ func sendmsgN(fd int, p, oob []byte, ptr unsafe.Pointer, salen _Socklen, flags i
 		iov.SetLen(len(p))
 	}
 	var dummy byte
+	// Serenity validates the buffer address even for an empty datagram.
+	if runtime.GOOS == "serenity" && len(p) == 0 {
+		iov.Base = &dummy
+	}
 	if len(oob) > 0 {
 		if len(p) == 0 {
 			var sockType int
