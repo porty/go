@@ -6,6 +6,7 @@
 #include "go_tls.h"
 #include "textflag.h"
 #include "sysnum_serenity_amd64.h"
+#include "cgo/abi_amd64.h"
 
 // Serenity execve supplies argc and argv in DI and SI.
 TEXT _rt0_amd64_serenity(SB),NOSPLIT,$-8
@@ -281,6 +282,18 @@ TEXT runtime·clone(SB),NOSPLIT,$56
 
 TEXT threadStart<>(SB),NOSPLIT|NOFRAME,$0
 	MOVQ	0(SP), R12
+	// Unlike on Linux, a new thread does not inherit the signal mask that
+	// newosproc set. Block all signals until minit has set up gsignal.
+	MOVQ	DI, R13 // m
+	MOVL	$-1, 0(SP)
+	MOVL	$2, DX // SIG_SETMASK
+	MOVQ	SP, DI
+	XORL	BX, BX
+	MOVL	$SC_sigprocmask, AX
+	MOVQ	SI, R15 // g
+	SYSCALL
+	MOVQ	R13, DI
+	MOVQ	R15, SI
 	ADDQ	$16, SP
 	MOVL	$SC_gettid, AX
 	SYSCALL
@@ -294,7 +307,7 @@ TEXT threadStart<>(SB),NOSPLIT|NOFRAME,$0
 	CALL	R12
 	INT	$3
 
-// No cgo, vDSO, asynchronous signal handling or CPU profiling yet.
+// No cgo, vDSO, asynchronous preemption or CPU profiling yet.
 TEXT runtime·sched_getaffinity(SB),NOSPLIT,$0
 	MOVL	$-38, ret+24(FP)
 	RET
@@ -310,11 +323,65 @@ TEXT runtime·mincore(SB),NOSPLIT,$0
 TEXT runtime·vgetrandom1<ABIInternal>(SB),NOSPLIT,$0
 	MOVQ	$-38, AX
 	RET
-TEXT runtime·rt_sigaction(SB),NOSPLIT,$0
+
+// func rt_sigaction(sig uintptr, new, old *sigactiont, size uintptr) int32
+//
+// Convert between Linux's sigaction and Serenity's
+// struct { void* handler; uint32_t mask; int flags; }.
+// The SA_* values match, except that Serenity has no SA_RESTORER.
+TEXT runtime·rt_sigaction(SB),NOSPLIT,$32-36
+	MOVQ	$0, 16(SP)
+	MOVQ	$0, 24(SP)
+	MOVQ	sig+0(FP), DX
+	CMPQ	DX, $32 // Serenity has no realtime signals.
+	JGE	done
+	XORL	DI, DI
+	MOVQ	new+8(FP), AX
+	TESTQ	AX, AX
+	JEQ	call
+	MOVQ	sigactiont_sa_handler(AX), CX
+	MOVQ	CX, 0(SP)
+	MOVL	sigactiont_sa_mask(AX), CX
+	MOVL	CX, 8(SP)
+	MOVL	sigactiont_sa_flags(AX), CX
+	ANDL	$~0x4000000, CX // SA_RESTORER
+	MOVL	CX, 12(SP)
+	MOVQ	SP, DI
+call:
+	LEAQ	16(SP), BX
+	MOVL	$SC_sigaction, AX
+	SYSCALL
+	TESTQ	AX, AX
+	JLT	fail
+done:
+	MOVQ	old+16(FP), AX
+	TESTQ	AX, AX
+	JEQ	ok
+	MOVQ	16(SP), CX
+	MOVQ	CX, sigactiont_sa_handler(AX)
+	MOVL	24(SP), CX
+	MOVQ	CX, sigactiont_sa_mask(AX)
+	MOVL	28(SP), CX
+	MOVQ	CX, sigactiont_sa_flags(AX)
+	MOVQ	$0, sigactiont_sa_restorer(AX)
+ok:
 	MOVL	$0, ret+32(FP)
 	RET
-TEXT runtime·sigaltstack(SB),NOSPLIT,$0
+fail:
+	MOVL	AX, ret+32(FP)
 	RET
+
+// func sigaltstack(new, old *stackt)
+TEXT runtime·sigaltstack(SB),NOSPLIT,$0-16
+	MOVQ	new+0(FP), DX
+	MOVQ	old+8(FP), DI
+	MOVL	$SC_sigaltstack, AX
+	SYSCALL
+	TESTQ	AX, AX
+	JGE	2(PC)
+	MOVL	$0xf1, 0xf1  // crash
+	RET
+
 TEXT runtime·rtsigprocmask(SB),NOSPLIT,$0
 	// Serenity uses the low 32 bits of the Linux signal mask.
 	MOVL	how+0(FP), DX
@@ -325,18 +392,73 @@ TEXT runtime·rtsigprocmask(SB),NOSPLIT,$0
 	RET
 TEXT runtime·sigreturn__sigaction(SB),NOSPLIT,$0
 	RET
-TEXT runtime·sigtramp(SB),NOSPLIT,$0
+
+// Called by the kernel's signal trampoline using the C ABI. The trampoline
+// invokes sigreturn itself once the handler returns.
+TEXT runtime·sigtramp(SB),NOSPLIT|TOPFRAME|NOFRAME,$0
+	// Transition from C ABI to Go ABI.
+	PUSH_REGS_HOST_TO_ABI0()
+
+	// Set up ABIInternal environment: g in R14, cleared X15.
+	get_tls(R12)
+	MOVQ	g(R12), R14
+	PXOR	X15, X15
+
+	// Reserve space for spill slots.
+	NOP	SP		// disable vet stack checking
+	ADJSP   $24
+
+	// Call into the Go signal handler
+	MOVQ	DI, AX	// sig
+	MOVQ	SI, BX	// info
+	MOVQ	DX, CX	// ctx
+	CALL	·sigtrampgo<ABIInternal>(SB)
+
+	ADJSP	$-24
+
+	POP_REGS_HOST_TO_ABI0()
 	RET
+
 TEXT runtime·cgoSigtramp(SB),NOSPLIT,$0
+	JMP	runtime·sigtramp(SB)
+
+TEXT runtime·sigfwd(SB),NOSPLIT,$0-32
+	MOVQ	fn+0(FP),    AX
+	MOVL	sig+8(FP),   DI
+	MOVQ	info+16(FP), SI
+	MOVQ	ctx+24(FP),  DX
+	MOVQ	SP, BX		// callee-saved
+	ANDQ	$~15, SP     // alignment for x86_64 ABI
+	CALL	AX
+	MOVQ	BX, SP
 	RET
-TEXT runtime·sigfwd(SB),NOSPLIT,$0
+
+// func tgkill(tgid, tid, sig int)
+TEXT runtime·tgkill(SB),NOSPLIT,$0-24
+	MOVQ	tid+8(FP), DX
+	MOVQ	sig+16(FP), DI
+	MOVL	$SC_kill_thread, AX
+	SYSCALL
 	RET
-TEXT runtime·tgkill(SB),NOSPLIT,$0
+
+TEXT runtime·raise(SB),NOSPLIT,$0-4
+	MOVL	$SC_gettid, AX
+	SYSCALL
+	MOVL	AX, DX
+	MOVL	sig+0(FP), DI
+	MOVL	$SC_kill_thread, AX
+	SYSCALL
 	RET
-TEXT runtime·raise(SB),NOSPLIT,$0
+
+TEXT runtime·raiseproc(SB),NOSPLIT,$0-4
+	MOVL	$SC_getpid, AX
+	SYSCALL
+	MOVL	AX, DX
+	MOVL	sig+0(FP), DI
+	MOVL	$SC_kill, AX
+	SYSCALL
 	RET
-TEXT runtime·raiseproc(SB),NOSPLIT,$0
-	RET
+
 TEXT runtime·setitimer(SB),NOSPLIT,$0
 	RET
 TEXT runtime·timer_create(SB),NOSPLIT,$0
