@@ -796,11 +796,60 @@ func recvmsgRaw(fd int, p, oob []byte, flags int, rsa *RawSockaddrAny) (n, oobn 
 		return
 	}
 	oobn = int(msg.Controllen)
+	if runtime.GOOS == "serenity" && oobn > 0 {
+		if oobn > len(oob) {
+			return n, 0, 0, EINVAL
+		}
+		if err = serenityControl(oob[:oobn], true); err != nil {
+			return n, 0, 0, err
+		}
+	}
 	recvflags = int(msg.Flags)
 	return
 }
 
+// Serenity aligns cmsg_len to eight bytes but CMSG_DATA follows the
+// three uint32 fields immediately. Linux/amd64 uses a uint64 length.
+func serenityControl(b []byte, receive bool) error {
+	for len(b) >= 16 {
+		hdr := (*[3]uint32)(unsafe.Pointer(&b[0]))
+		n := int(hdr[0])
+		if n < 16 || n > len(b) {
+			return EINVAL
+		}
+		if receive {
+			level, typ := hdr[1], hdr[2]
+			if level == SOL_SOCKET && typ == 0 {
+				typ = SO_TIMESTAMP
+			}
+			copy(b[16:n], b[12:n-4])
+			h := (*Cmsghdr)(unsafe.Pointer(&b[0]))
+			h.SetLen(n)
+			h.Level, h.Type = int32(level), int32(typ)
+		} else {
+			h := *(*Cmsghdr)(unsafe.Pointer(&b[0]))
+			if uint64(h.Len) != uint64(n) || h.Level != SOL_SOCKET || h.Type != SCM_RIGHTS {
+				return ENOTSUP
+			}
+			*hdr = [3]uint32{uint32(n), SOL_SOCKET, SCM_RIGHTS}
+			copy(b[12:n-4], b[16:n])
+		}
+		step := cmsgAlignOf(n)
+		if step >= len(b) {
+			break
+		}
+		b = b[step:]
+	}
+	return nil
+}
+
 func sendmsgN(fd int, p, oob []byte, ptr unsafe.Pointer, salen _Socklen, flags int) (n int, err error) {
+	if runtime.GOOS == "serenity" && len(oob) > 0 {
+		oob = slices.Clone(oob)
+		if err = serenityControl(oob, false); err != nil {
+			return 0, err
+		}
+	}
 	var msg Msghdr
 	msg.Name = (*byte)(ptr)
 	msg.Namelen = uint32(salen)
