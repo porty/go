@@ -12,6 +12,7 @@ import (
 	"internal/bytealg"
 	"internal/stringslite"
 	"net/netip"
+	"runtime"
 	"time"
 )
 
@@ -23,6 +24,12 @@ func dnsReadConfig(filename string) *dnsConfig {
 		attempts: 2,
 	}
 	file, err := open(filename)
+	// Serenity normally has no resolv.conf. Use the same upstream DNS
+	// servers as LookupServer while retaining Go's hosts and DNS client.
+	ini := runtime.GOOS == "serenity" && filename == "/etc/resolv.conf" && err != nil
+	if ini {
+		file, err = open("/etc/LookupServer.ini")
+	}
 	if err != nil {
 		conf.servers = defaultNS
 		conf.search = dnsDefaultSearch()
@@ -38,7 +45,22 @@ func dnsReadConfig(filename string) *dnsConfig {
 		conf.err = err
 		return conf
 	}
+	inDNS := false
 	for line, ok := file.readLine(); ok; line, ok = file.readLine() {
+		if ini {
+			line = trimSpace(line)
+			if stringslite.HasPrefix(line, "[") {
+				inDNS = line == "[DNS]"
+			}
+			if key, value, found := stringslite.Cut(line, "="); inDNS && found && trimSpace(key) == "Nameservers" {
+				for _, server := range splitAtBytes(value, ",") {
+					if addr, err := netip.ParseAddr(trimSpace(server)); err == nil && addr.Is4() {
+						conf.servers = append(conf.servers, JoinHostPort(addr.String(), "53"))
+					}
+				}
+			}
+			continue
+		}
 		if len(line) > 0 && (line[0] == ';' || line[0] == '#') {
 			// comment.
 			continue

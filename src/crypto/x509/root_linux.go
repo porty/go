@@ -23,6 +23,10 @@ var certDirectories = []string{
 }
 
 func init() {
+	if goos.IsSerenity == 1 {
+		certFiles = []string{"/etc/cacert.pem"}
+		certDirectories = nil
+	}
 	if goos.IsAndroid == 1 {
 		certDirectories = append(certDirectories,
 			"/system/etc/security/cacerts",    // Android system roots
