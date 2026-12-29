@@ -22,15 +22,8 @@ type socketMessage struct {
 //go:nosplit
 func socketSyscall(num, a, b, c, d, e, f uintptr) int {
 	switch num {
-	case 20: // writev: a short write lets internal/poll advance the vector.
-		for ; c > 0; c-- {
-			v := (*[2]uintptr)(unsafe.Pointer(b))
-			if v[1] != 0 {
-				return native(SC_write, a, v[0], v[1], 0)
-			}
-			b += 16
-		}
-		return 0
+	case 20: // LibC writev uses pwritev with a negative offset.
+		return native(SC_pwritev, a, b, c, ^uintptr(0))
 	case 41, 53: // socket, socketpair
 		if a != 1 && a != 2 {
 			return -97
@@ -138,6 +131,11 @@ func socketOption(num, fd, level, opt, value, size uintptr) int {
 	switch level {
 	case 1: // SOL_SOCKET. SO_KEEPALIVE and SO_REUSEADDR are kernel stubs.
 		switch opt {
+		case 2: // SO_REUSEADDR is readable (always disabled), but cannot be set.
+			if num == 54 {
+				return -92
+			}
+			option = 8
 		case 3:
 			option = 2 // SO_TYPE
 		case 4:

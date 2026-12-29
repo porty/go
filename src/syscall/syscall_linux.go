@@ -640,7 +640,7 @@ func anyToSockaddr(rsa *RawSockaddrAny) (Sockaddr, error) {
 	case AF_UNIX:
 		pp := (*RawSockaddrUnix)(unsafe.Pointer(rsa))
 		sa := new(SockaddrUnix)
-		if pp.Path[0] == 0 {
+		if pp.Path[0] == 0 && runtime.GOOS != "serenity" {
 			// "Abstract" Unix domain socket.
 			// Rewrite leading NUL as @ for textual display.
 			// (This is the standard convention.)

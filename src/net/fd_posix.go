@@ -106,6 +106,12 @@ func (fd *netFD) readMsgInet6(p []byte, oob []byte, flags int, sa *syscall.Socka
 }
 
 func (fd *netFD) Write(p []byte) (nn int, err error) {
+	// Serenity write(2) returns immediately for zero bytes. sendmsg
+	// preserves an empty datagram on connected UDP sockets.
+	if runtime.GOOS == "serenity" && fd.sotype == syscall.SOCK_DGRAM && len(p) == 0 {
+		nn, _, err = fd.writeMsg(p, nil, nil)
+		return
+	}
 	nn, err = fd.pfd.Write(p)
 	runtime.KeepAlive(fd)
 	return nn, wrapSyscallError(writeSyscallName, err)
