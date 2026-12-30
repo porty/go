@@ -32,4 +32,21 @@ with go.open("w") as f, header.open("w") as h:
         errno = int(known.get(name, known["EIO"]), 0)
         print(f"\t{i}: {errno}, // {name}", file=f)
     print("}", file=f)
-subprocess.run(["gofmt", "-w", go], check=True)
+
+# The adapter uses the Linux/amd64 numbers on every architecture.
+numbers = {}
+for arch in "amd64", "arm64":
+    text = (src / f"cmd/vendor/golang.org/x/sys/unix/zsysnum_linux_{arch}.go").read_text()
+    numbers[arch] = {name: int(num) for name, num in re.findall(r"^\s*SYS_(\w+)\s*=\s*(\d+)$", text, re.M)}
+renamed = {"FSTATAT": "NEWFSTATAT"}
+table = {num: (numbers["amd64"].get(renamed.get(name, name)), name) for name, num in numbers["arm64"].items() if num < 424}
+if table[79][0] != 262:
+    raise SystemExit("Unexpected Linux syscall number format")
+arm64 = here / "zsysnum_serenity_arm64.go"
+with arm64.open("w") as f:
+    print(comment + "\n\npackage linux\n\nconst noNumber = 1<<16 - 1\n\nvar amd64Numbers = [...]uint16{", file=f)
+    for num in range(max(table) + 1):
+        value, name = table.get(num, (None, "unused"))
+        print(f"\t{num}: {'noNumber' if value is None else value}, // {name.lower()}", file=f)
+    print("}", file=f)
+subprocess.run(["gofmt", "-w", go, arm64], check=True)

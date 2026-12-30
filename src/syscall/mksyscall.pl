@@ -144,10 +144,10 @@ while(<>) {
 	# Go function header.
 	my $out_decl = @out ? sprintf(" (%s)", join(', ', @out)) : "";
 	$text .= sprintf "func %s(%s)%s {\n", $func, join(', ', @in), $out_decl;
-	if ($tags eq "linux,amd64" && $func eq "Close") {
+	if ($tags =~ /^linux,(amd64|arm64)$/ && $func eq "Close") {
 		$text .= "\tforgetDirectory(fd)\n";
 	}
-	if ($tags eq "linux,amd64" && $func eq "Seek") {
+	if ($tags =~ /^linux,(amd64|arm64)$/ && $func eq "Seek") {
 		$text .= "\tif err = seekDirectory(fd, offset, whence); err != nil {\n\t\treturn\n\t}\n";
 	}
 

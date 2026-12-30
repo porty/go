@@ -704,6 +704,15 @@ TEXT runtime·procyieldAsm(SB),NOSPLIT,$0-0
 	// Hardcode 18ns as the first ISB delay.
 	CMP     $18, R0
 	BLS     done
+#ifdef GOOS_serenity
+	// The kernel does not let user space read the counter-timer.
+	// Assume that every ISB takes 18ns.
+delay:
+	SUB     $18, R0, R0
+	ISB     $15
+	CMP     $18, R0
+	BHI     delay
+#else
 	// Adjust for overhead of initial ISB.
 	SUB     $18, R0, R0
 	// Convert the delay from nanoseconds to counter/timer ticks.
@@ -728,6 +737,7 @@ delay:
 	SUB     R2, R1, R1
 	CMP     R0, R1
 	BCC     delay
+#endif
 done:
 	RET
 
