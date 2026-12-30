@@ -59,6 +59,44 @@ func isSymlink(fd, path uintptr) bool {
 	return native(SC_stat, ptr(unsafe.Pointer(&p)), 0, 0, 0) == 0 && st[2]&0xf000 == 0xa000
 }
 
+// There is no path-based truncate in the kernel. O_NONBLOCK keeps this from
+// waiting for the reader of a FIFO.
+//
+//go:nosplit
+func truncateFile(path, size uintptr) int {
+	if int(size) < 0 {
+		return -22
+	}
+	p := [4]uintptr{currentDir, path, pathLen(path), 0x922} // O_WRONLY|O_NOCTTY|O_NONBLOCK|O_CLOEXEC
+	fd := native(SC_open, ptr(unsafe.Pointer(&p)), 0, 0, 0)
+	if fd < 0 {
+		return fd
+	}
+	r := native(SC_ftruncate, uintptr(fd), size, 0, 0)
+	native(SC_close, uintptr(fd), 0, 0, 0)
+	return r
+}
+
+// The special values UTIME_NOW and UTIME_OMIT differ from Linux.
+//
+//go:nosplit
+func setFileTimes(fd, path, times, flags uintptr) int {
+	var t [4]uintptr
+	if times != 0 {
+		t = *(*[4]uintptr)(unsafe.Pointer(times))
+		times = ptr(unsafe.Pointer(&t))
+		for i := 1; i < 4; i += 2 {
+			if t[i] == 1<<30-1 {
+				t[i] = ^uintptr(1)
+			} else if t[i] == 1<<30-2 {
+				t[i] = ^uintptr(0)
+			}
+		}
+	}
+	p := [5]uintptr{fd, path, pathLen(path), times, flags}
+	return native(SC_utimensat, ptr(unsafe.Pointer(&p)), 0, 0, 0)
+}
+
 //go:nosplit
 func uint32word(v uintptr) uintptr { return uintptr(uint32(v)) }
 
@@ -247,6 +285,8 @@ func fileSyscall(num, a, b, c, d, e, f uintptr) int {
 		return native(SC_fcntl, a, cmd, ptr(unsafe.Pointer(&p)), 0)
 	case 74, 75: // fsync, fdatasync
 		return native(SC_fsync, a, 0, 0, 0)
+	case 76: // truncate
+		return truncateFile(a, b)
 	case 77: // ftruncate
 		return native(SC_ftruncate, a, b, 0, 0)
 	case 79: // getcwd
@@ -325,17 +365,40 @@ func fileSyscall(num, a, b, c, d, e, f uintptr) int {
 			return int(d)
 		}
 		return r
-	case 90, 268: // chmod, fchmodat
+	case 90, 268, 452: // chmod, fchmodat, fchmodat2
 		if num == 90 {
 			a, b, c = currentDir, a, b
+		}
+		if num != 452 {
+			d = 0
+		}
+		if d&^0x100 != 0 {
+			return -22
+		}
+		if d != 0 && isSymlink(a, b) {
+			return -95 // Linux does not change the mode of a symlink.
 		}
 		p[0] = a
 		p[1] = b
 		p[2] = pathLen(b)
-		p[3] = c | 1<<32
+		p[3] = c&0xffff | (1-d>>8)<<32
 		return native(SC_chmod, ptr(unsafe.Pointer(&p)), 0, 0, 0)
 	case 91: // fchmod
 		return native(SC_fchmod, a, b, 0, 0)
+	case 92, 94, 260: // chown, lchown, fchownat
+		if num != 260 {
+			a, b, c, d, e = currentDir, a, b, c, (num-92)<<7
+		}
+		if e&^0x100 != 0 {
+			return -22
+		}
+		p[0] = b
+		p[1] = pathLen(b)
+		p[2] = uint32word(c) | d<<32
+		p[3] = uint32word(a) | (1-e>>8)<<32
+		return native(SC_chown, ptr(unsafe.Pointer(&p)), 0, 0, 0)
+	case 93: // fchown
+		return native(SC_fchown, a, b, c, 0)
 	case 95: // umask
 		return native(SC_umask, a, 0, 0, 0)
 	case 102: // getuid
@@ -352,15 +415,23 @@ func fileSyscall(num, a, b, c, d, e, f uintptr) int {
 		return native(SC_getppid, 0, 0, 0, 0)
 	case 112: // setsid
 		return native(SC_setsid, 0, 0, 0, 0)
+	case 133, 259: // mknod, mknodat
+		if num == 133 {
+			a, b, c, d = currentDir, a, b, c
+		}
+		if isSymlink(a, b) {
+			return -17
+		}
+		p[0] = b
+		p[1] = pathLen(b)
+		p[2] = c & 0xffff
+		p[3] = d
+		p[4] = a
+		return native(SC_mknod, ptr(unsafe.Pointer(&p)), 0, 0, 0)
 	case 217: // getdents64
 		return native(SC_get_dir_entries, a, b, c, 0)
 	case 280: // utimensat
-		p[0] = a
-		p[1] = b
-		p[2] = pathLen(b)
-		p[3] = c
-		p[4] = d
-		return native(SC_utimensat, ptr(unsafe.Pointer(&p)), 0, 0, 0)
+		return setFileTimes(a, b, c, d)
 	case 285: // fallocate
 		if b != 0 {
 			return -95
