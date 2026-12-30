@@ -137,7 +137,7 @@ func netpoll(delay int64) (gList, int32) {
 		ts.setNsec(delay)
 		timeout = uintptr(unsafe.Pointer(&ts))
 	}
-	_, _, err := linux.Syscall6(271, uintptr(unsafe.Pointer(&set.fds[0])), uintptr(n), timeout, 0, 0, 0)
+	_, _, err := linux.Syscall6(linux.SYS_PPOLL, uintptr(unsafe.Pointer(&set.fds[0])), uintptr(n), timeout, 0, 0, 0)
 	if err != 0 && err != _EINTR {
 		println("poll errno", err)
 		throw("runtime: poll failed")

@@ -6,19 +6,28 @@ package linux
 
 import "unsafe"
 
-func rawNative(num, a, b, c, d uintptr) int
-
 //go:nosplit
 func ptr(p unsafe.Pointer) uintptr { return uintptr(p) }
 
+// linuxError converts a negative Serenity errno to a negative Linux errno.
+//
 //go:nosplit
-func native(num, a, b, c, d uintptr) int {
-	r := rawNative(num, a, b, c, d)
-	if r < 0 && r > -4096 {
-		if -r >= len(serenityErrno) {
-			return -5
-		}
-		return -int(serenityErrno[-r])
+func linuxError(r int) int {
+	n := uint(-r)
+	if n >= uint(len(serenityErrno)) {
+		return -5
+	}
+	return -int(serenityErrno[n])
+}
+
+// gettimeofday does not support the time zone.
+//
+//go:nosplit
+func gettimeofday(tv uintptr) int {
+	var ts [2]uintptr
+	r := native(SC_clock_gettime, 0, ptr(unsafe.Pointer(&ts)), 0, 0)
+	if r == 0 && tv != 0 {
+		*(*[2]uintptr)(unsafe.Pointer(tv)) = [2]uintptr{ts[0], ts[1] / 1000}
 	}
 	return r
 }
@@ -34,11 +43,13 @@ func mmap(a, b, c, d, e, f uintptr) int {
 }
 
 // Syscall6 adapts the Linux amd64 syscall vocabulary used by Go's
-// standard library to Serenity's kernel ABI. Unsupported calls fail with ENOSYS.
+// standard library to Serenity's kernel ABI. Other architectures translate their
+// call numbers to those of amd64 first. Unsupported calls fail with ENOSYS.
 //
 //go:nosplit
 func Syscall6(num, a, b, c, d, e, f uintptr) (uintptr, uintptr, uintptr) {
 	var r int
+	num = amd64Number(num)
 	switch num {
 	case 20, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 288:
 		r = socketSyscall(num, a, b, c, d, e, f)
@@ -50,6 +61,8 @@ func Syscall6(num, a, b, c, d, e, f uintptr) (uintptr, uintptr, uintptr) {
 		r = native(SC_munmap, a, b, 0, 0)
 	case 24:
 		r = native(SC_yield, 0, 0, 0, 0)
+	case 96:
+		r = gettimeofday(a)
 	case 228:
 		r = native(SC_clock_gettime, a, b, 0, 0)
 	default:
@@ -59,4 +72,15 @@ func Syscall6(num, a, b, c, d, e, f uintptr) (uintptr, uintptr, uintptr) {
 		return ^uintptr(0), 0, uintptr(-r)
 	}
 	return uintptr(r), 0, 0
+}
+
+// SetsCredentials reports whether num is one of set*id and setgroups.
+//
+//go:nosplit
+func SetsCredentials(num uintptr) bool {
+	switch amd64Number(num) {
+	case 105, 106, 113, 114, 116, 117, 119:
+		return true
+	}
+	return false
 }

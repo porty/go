@@ -8,3 +8,6 @@ package linux
 
 // Syscall6 calls system call number 'num' with arguments a1-6.
 func Syscall6(num, a1, a2, a3, a4, a5, a6 uintptr) (r1, r2, errno uintptr)
+
+// SetsCredentials is only used on Serenity.
+func SetsCredentials(num uintptr) bool { return false }

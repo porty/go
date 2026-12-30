@@ -5,7 +5,7 @@
 #include "go_asm.h"
 #include "go_tls.h"
 #include "textflag.h"
-#include "sysnum_serenity_amd64.h"
+#include "sysnum_serenity.h"
 #include "cgo/abi_amd64.h"
 
 // Serenity execve supplies argc and argv in DI and SI.

@@ -19,13 +19,14 @@ func pathLen(p uintptr) uintptr {
 	return n
 }
 
+// openFlags converts Linux open flags. Only O_DIRECTORY and O_NOFOLLOW differ
+// between amd64 and arm64.
+//
 //go:nosplit
 func openFlags(f uintptr) uintptr {
-	return (f & 3) + 1 | (f&0xfc0)>>3 | (f&0x30000)>>7 | (f&0x80000)>>8 | (f&0x1000)<<1
+	return (f & 3) + 1 | (f&0xfc0)>>3 | (f&directoryFlags)>>directoryShift | (f&0x80000)>>8 | (f&0x1000)<<1
 }
 
-// Convert Serenity's stat (16-bit mode before nlink) to syscall.Stat_t.
-//
 //go:nosplit
 func statFile(fd, path, out, flags uintptr) int {
 	var st [16]uintptr
@@ -39,13 +40,7 @@ func statFile(fd, path, out, flags uintptr) int {
 	if r < 0 {
 		return r
 	}
-	dst := (*[18]uintptr)(unsafe.Pointer(out))
-	dst[0], dst[1], dst[2] = st[0], st[1], st[3]
-	dst[3], dst[4] = st[2]&0xffff|st[4]<<32, st[4]>>32
-	for i := 5; i < 16; i++ {
-		dst[i] = st[i]
-	}
-	dst[16], dst[17] = 0, 0
+	storeStat(out, &st)
 	return 0
 }
 
@@ -318,7 +313,7 @@ func fileSyscall(num, a, b, c, d, e, f uintptr) int {
 		}
 		r := native(SC_fcntl, a, b, c, 0)
 		if r >= 0 && b == 3 {
-			return ((r & 3) - 1) | (r&0x1f8)<<3 | (r&0x600)<<7 | (r&0x800)<<8
+			return ((r & 3) - 1) | (r&0x1f8)<<3 | (r&0x600)<<directoryShift | (r&0x800)<<8
 		}
 		return r
 	case 73: // flock via whole-file fcntl record locks

@@ -8,7 +8,7 @@
 #include "go_tls.h"
 #include "textflag.h"
 #ifdef GOOS_serenity
-#include "sysnum_serenity_amd64.h"
+#include "sysnum_serenity.h"
 #endif
 
 #define SYS_clock_gettime	228

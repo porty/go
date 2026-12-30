@@ -12,7 +12,6 @@ import (
 
 // TODO(https://go.dev/issue/51087): Move remaining syscalls to this package.
 
-
 func EpollCreate1(flags int32) (fd int32, errno uintptr) {
 	r1, _, e := Syscall6(SYS_EPOLL_CREATE1, uintptr(flags), 0, 0, 0, 0, 0)
 	return int32(r1), e

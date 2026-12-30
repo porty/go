@@ -21,16 +21,6 @@ func rawVforkSyscall(trap, a1, a2, a3 uintptr) (uintptr, Errno) {
 	return r, err
 }
 
-func gettimeofday(tv *Timeval) Errno {
-	var ts Timespec
-	_, _, err := RawSyscall(SYS_CLOCK_GETTIME, 0, uintptr(unsafe.Pointer(&ts)), 0)
-	if err == 0 {
-		tv.Sec = ts.Sec
-		tv.Usec = ts.Nsec / 1000
-	}
-	return err
-}
-
 // Serenity returns the entire directory in a single call. Retain the unread
 // records until the next ReadDirent call and convert to Linux dirent64.
 var directories sync.Map
