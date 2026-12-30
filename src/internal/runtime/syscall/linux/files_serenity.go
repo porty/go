@@ -116,6 +116,23 @@ func setFileTimes(fd, path, times, flags uintptr) int {
 	return native(SC_utimensat, ptr(unsafe.Pointer(&p)), 0, 0, 0)
 }
 
+// Serenity wants the exact number of groups and does not return it.
+//
+//go:nosplit
+func getGroups(n, list uintptr) int {
+	count := native(SC_getgroups, 0, 0, 0, 0)
+	if n == 0 || count <= 0 {
+		return count
+	}
+	if int32(n) < int32(count) {
+		return -22
+	}
+	if r := native(SC_getgroups, uintptr(count), list, 0, 0); r < 0 {
+		return r
+	}
+	return count
+}
+
 //go:nosplit
 func uint32word(v uintptr) uintptr { return uintptr(uint32(v)) }
 
@@ -410,20 +427,6 @@ func fileSyscall(num, a, b, c, d, e, f uintptr) int {
 		return native(SC_fchown, a, b, c, 0)
 	case 95: // umask
 		return native(SC_umask, a, 0, 0, 0)
-	case 102: // getuid
-		return native(SC_getuid, 0, 0, 0, 0)
-	case 104: // getgid
-		return native(SC_getgid, 0, 0, 0, 0)
-	case 107: // geteuid
-		return native(SC_geteuid, 0, 0, 0, 0)
-	case 108: // getegid
-		return native(SC_getegid, 0, 0, 0, 0)
-	case 109: // setpgid
-		return native(SC_setpgid, a, b, 0, 0)
-	case 110: // getppid
-		return native(SC_getppid, 0, 0, 0, 0)
-	case 112: // setsid
-		return native(SC_setsid, 0, 0, 0, 0)
 	case 133, 259: // mknod, mknodat
 		if num == 133 {
 			a, b, c, d = currentDir, a, b, c
@@ -448,6 +451,75 @@ func fileSyscall(num, a, b, c, d, e, f uintptr) int {
 		return native(SC_posix_fallocate, a, c, d, 0)
 	case 318: // getrandom
 		return native(SC_getrandom, a, b, c, 0)
+	}
+	return idSyscall(num, a, b, c)
+}
+
+// The kernel's setreuid and setregid reject every ID. Like on Linux, the saved
+// ID becomes the effective one if that differs from the old real ID.
+//
+//go:nosplit
+func setRealEffective(get, set uintptr, r, e uint32) int {
+	var id [3]uint32
+	p := ptr(unsafe.Pointer(&id))
+	if err := native(get, p, p+4, p+8, 0); err < 0 {
+		return err
+	}
+	saved := ^uint32(0)
+	if r != ^uint32(0) || e != ^uint32(0) && e != id[0] {
+		saved = e
+		if e == ^uint32(0) {
+			saved = id[1]
+		}
+	}
+	return native(set, uintptr(r), uintptr(e), uintptr(saved), 0)
+}
+
+// All threads of a process share these IDs, unlike on Linux.
+//
+//go:nosplit
+func idSyscall(num, a, b, c uintptr) int {
+	switch num {
+	case 102: // getuid
+		return native(SC_getuid, 0, 0, 0, 0)
+	case 104: // getgid
+		return native(SC_getgid, 0, 0, 0, 0)
+	case 105: // setuid
+		return native(SC_setuid, a, 0, 0, 0)
+	case 106: // setgid
+		return native(SC_setgid, a, 0, 0, 0)
+	case 107: // geteuid
+		return native(SC_geteuid, 0, 0, 0, 0)
+	case 108: // getegid
+		return native(SC_getegid, 0, 0, 0, 0)
+	case 109: // setpgid
+		return native(SC_setpgid, a, b, 0, 0)
+	case 110: // getppid
+		return native(SC_getppid, 0, 0, 0, 0)
+	case 111: // getpgrp
+		return native(SC_getpgrp, 0, 0, 0, 0)
+	case 112: // setsid
+		return native(SC_setsid, 0, 0, 0, 0)
+	case 113: // setreuid
+		return setRealEffective(SC_getresuid, SC_setresuid, uint32(a), uint32(b))
+	case 114: // setregid
+		return setRealEffective(SC_getresgid, SC_setresgid, uint32(a), uint32(b))
+	case 115: // getgroups
+		return getGroups(a, b)
+	case 116: // setgroups
+		return native(SC_setgroups, a, b, 0, 0)
+	case 117: // setresuid
+		return native(SC_setresuid, a, b, c, 0)
+	case 118: // getresuid
+		return native(SC_getresuid, a, b, c, 0)
+	case 119: // setresgid
+		return native(SC_setresgid, a, b, c, 0)
+	case 120: // getresgid
+		return native(SC_getresgid, a, b, c, 0)
+	case 121: // getpgid
+		return native(SC_getpgid, a, 0, 0, 0)
+	case 124: // getsid
+		return native(SC_getsid, a, 0, 0, 0)
 	}
 	return -38
 }

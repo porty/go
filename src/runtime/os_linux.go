@@ -738,6 +738,11 @@ var perThreadSyscall perThreadSyscallArgs
 //go:uintptrescapes
 func syscall_runtime_doAllThreadsSyscall(trap, a1, a2, a3, a4, a5, a6 uintptr) (r1, r2, err uintptr) {
 	if GOOS == "serenity" {
+		switch trap {
+		case 105, 106, 113, 114, 116, 117, 119: // set*id, setgroups
+			// The kernel changes these for the whole process.
+			return linux.Syscall6(trap, a1, a2, a3, a4, a5, a6)
+		}
 		// This Linux implementation depends on realtime signals.
 		return ^uintptr(0), 0, 38 // ENOSYS
 	}
