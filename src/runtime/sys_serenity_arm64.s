@@ -105,8 +105,42 @@ TEXT runtime·osyield(SB),NOSPLIT|NOFRAME,$0
 	SVC
 	RET
 
+TEXT runtime·mapTimePage(SB),NOSPLIT|NOFRAME,$0-8
+	MOVD	$SC_map_time_page, R8
+	SVC
+	MOVD	R0, ret+0(FP)
+	RET
+
+// The layout of the kernel's time page, see struct TimePage in
+// Kernel/API/TimePage.h. The kernel changes update2 before and update1 after
+// the rest of it, so we have to retry if they differ.
+#define page_update1 0
+#define page_realtime_sec 56
+#define page_realtime_nsec 64
+#define page_update2 88
+#define page_counter 92
+#define page_counter_last_read 96
+#define page_seconds 104
+#define page_ticks 112
+#define page_frequency 120
+#define COUNTER_ARMV8_VIRTUAL 2
+
 // func walltime() (sec int64, nsec int32)
 TEXT runtime·walltime(SB),NOSPLIT,$24-12
+	MOVD	runtime·timePage(SB), R1
+	CBZ	R1, fallback
+retry:
+	LDARW	(R1), R2 // page_update1
+	MOVD	page_realtime_sec(R1), R3
+	MOVD	page_realtime_nsec(R1), R4
+	DMB	$0x9 // ISHLD
+	MOVWU	page_update2(R1), R5
+	CMPW	R2, R5
+	BNE	retry
+	MOVD	R3, sec+0(FP)
+	MOVW	R4, nsec+8(FP)
+	RET
+fallback:
 	MOVD	$0, R1 // CLOCK_REALTIME
 	ADD	$8, RSP, R2
 	MOVD	$SC_clock_gettime, R8
@@ -116,7 +150,39 @@ TEXT runtime·walltime(SB),NOSPLIT,$24-12
 	MOVW	R4, nsec+8(FP)
 	RET
 
+// The results must be the same as those of clock_gettime(CLOCK_MONOTONIC),
+// since the kernel uses that for sleeping.
 TEXT runtime·nanotime1(SB),NOSPLIT,$24-8
+	MOVD	runtime·timePage(SB), R1
+	CBZ	R1, fallback
+	MOVWU	page_counter(R1), R2
+	CMPW	$COUNTER_ARMV8_VIRTUAL, R2
+	BNE	fallback
+retry:
+	LDARW	(R1), R2 // page_update1
+	ISB	$15 // Don't read the counter early.
+	MRS	CNTVCT_EL0, R3
+	MOVD	page_counter_last_read(R1), R4
+	SUBS	R4, R3, R3
+	CSEL	PL, R3, ZR, R3 // Another CPU's counter can be slightly ahead.
+	MOVD	page_ticks(R1), R4
+	ADD	R4, R3
+	MOVD	page_seconds(R1), R5
+	MOVD	page_frequency(R1), R6
+	DMB	$0x9 // ISHLD
+	MOVWU	page_update2(R1), R7
+	CMPW	R2, R7
+	BNE	retry
+	UDIV	R6, R3, R4
+	MSUB	R6, R3, R4, R7 // R7 = R3 - R6*R4
+	ADD	R4, R5
+	MOVD	$1000000000, R8
+	MUL	R8, R7
+	UDIV	R6, R7
+	MADD	R8, R7, R5, R3 // R3 = R7 + R8*R5
+	MOVD	R3, ret+0(FP)
+	RET
+fallback:
 	MOVD	$1, R1 // CLOCK_MONOTONIC
 	ADD	$8, RSP, R2
 	MOVD	$SC_clock_gettime, R8

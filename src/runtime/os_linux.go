@@ -356,6 +356,7 @@ func osinit() {
 	numCPUStartup = getCPUCount()
 	physHugePageSize = getHugePageSize()
 	vgetrandomInit()
+	timePageInit()
 	configure64bitsTimeOn32BitsArchitectures()
 }
 

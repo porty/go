@@ -115,7 +115,86 @@ TEXT runtime·osyield(SB),NOSPLIT,$0
 	SYSCALL
 	RET
 
+TEXT runtime·mapTimePage(SB),NOSPLIT,$0-8
+	MOVL	$SC_map_time_page, AX
+	SYSCALL
+	MOVQ	AX, ret+0(FP)
+	RET
+
+// The layout of the kernel's time page, see struct TimePage in
+// Kernel/API/TimePage.h. The kernel changes update2 before and update1 after
+// the rest of it, so we have to retry if they differ.
+#define page_update1 0
+#define page_realtime_sec 56
+#define page_realtime_nsec 64
+#define page_update2 88
+#define page_counter 92
+#define page_counter_last_read 96
+#define page_seconds 104
+#define page_ticks 112
+#define page_frequency 120
+#define COUNTER_X86_TSC 1
+
+// func walltime() (sec int64, nsec int32)
+TEXT runtime·walltime(SB),NOSPLIT,$16-12
+	MOVQ	runtime·timePage(SB), SI
+	TESTQ	SI, SI
+	JEQ	fallback
+retry:
+	MOVL	page_update1(SI), R8
+	MOVQ	page_realtime_sec(SI), AX
+	MOVQ	page_realtime_nsec(SI), CX
+	CMPL	R8, page_update2(SI)
+	JNE	retry
+	MOVQ	AX, sec+0(FP)
+	MOVL	CX, nsec+8(FP)
+	RET
+fallback:
+	MOVL	$SC_clock_gettime, AX
+	XORL	DX, DX // CLOCK_REALTIME
+	MOVQ	SP, DI
+	SYSCALL
+	MOVQ	0(SP), AX
+	MOVQ	8(SP), CX
+	MOVQ	AX, sec+0(FP)
+	MOVL	CX, nsec+8(FP)
+	RET
+
+// The results must be the same as those of clock_gettime(CLOCK_MONOTONIC),
+// since the kernel uses that for sleeping.
 TEXT runtime·nanotime1(SB),NOSPLIT,$16-8
+	MOVQ	runtime·timePage(SB), SI
+	TESTQ	SI, SI
+	JEQ	fallback
+	CMPL	page_counter(SI), $COUNTER_X86_TSC
+	JNE	fallback
+	XORL	R9, R9
+retry:
+	MOVL	page_update1(SI), R8
+	LFENCE // Don't read the counter early.
+	RDTSC
+	SHLQ	$32, DX
+	ORQ	DX, AX
+	SUBQ	page_counter_last_read(SI), AX
+	CMPQ	AX, $0
+	CMOVQLT	R9, AX // Another CPU's counter can be slightly ahead.
+	ADDQ	page_ticks(SI), AX
+	MOVQ	page_seconds(SI), R10
+	MOVQ	page_frequency(SI), R11
+	CMPL	R8, page_update2(SI)
+	JNE	retry
+	XORL	DX, DX
+	DIVQ	R11
+	ADDQ	AX, R10
+	MOVQ	DX, AX
+	IMULQ	$1000000000, AX
+	XORL	DX, DX
+	DIVQ	R11
+	IMULQ	$1000000000, R10
+	ADDQ	R10, AX
+	MOVQ	AX, ret+0(FP)
+	RET
+fallback:
 	MOVL	$SC_clock_gettime, AX
 	MOVL	$1, DX
 	MOVQ	SP, DI

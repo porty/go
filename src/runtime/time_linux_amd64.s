@@ -2,14 +2,11 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-//go:build !faketime
+//go:build !faketime && !serenity
 
 #include "go_asm.h"
 #include "go_tls.h"
 #include "textflag.h"
-#ifdef GOOS_serenity
-#include "sysnum_serenity.h"
-#endif
 
 #define SYS_clock_gettime	228
 
@@ -89,24 +86,12 @@ ret:
 	RET
 
 fallback:
-#ifdef GOOS_serenity
-	MOVQ DI, DX
-	MOVQ SI, DI
-	MOVQ $SC_clock_gettime, AX
-#else
-	MOVQ $SYS_clock_gettime, AX
-#endif
+	MOVQ	$SYS_clock_gettime, AX
 	SYSCALL
 
 	MOVL	$1, DI // CLOCK_MONOTONIC
 	LEAQ	0(SP), SI
-#ifdef GOOS_serenity
-	MOVQ DI, DX
-	MOVQ SI, DI
-	MOVQ $SC_clock_gettime, AX
-#else
-	MOVQ $SYS_clock_gettime, AX
-#endif
+	MOVQ	$SYS_clock_gettime, AX
 	SYSCALL
 
 	JMP	ret
