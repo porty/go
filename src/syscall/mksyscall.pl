@@ -147,6 +147,9 @@ while(<>) {
 	if ($tags eq "linux,amd64" && $func eq "Close") {
 		$text .= "\tforgetDirectory(fd)\n";
 	}
+	if ($tags eq "linux,amd64" && $func eq "Seek") {
+		$text .= "\tif err = seekDirectory(fd, offset, whence); err != nil {\n\t\treturn\n\t}\n";
+	}
 
 	# Disable ptrace on iOS.
 	if ($darwin && $func =~ /^ptrace(Ptr)?$/) {

@@ -15,6 +15,8 @@ func ReadDirent(fd int, buf []byte) (n int, err error) {
 
 func forgetDirectory(fd int) {}
 
+func seekDirectory(fd int, offset int64, whence int) error { return nil }
+
 func openFile(dirfd int, path string, flags int, mode uint32) (fd int, err error) {
 	return openat(dirfd, path, flags, mode)
 }

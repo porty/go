@@ -87,6 +87,19 @@ func ReadDirent(fd int, buf []byte) (int, error) {
 }
 func forgetDirectory(fd int) { directories.Delete(fd) }
 
+// seekDirectory makes the next ReadDirent call start over after a seek to the
+// start. The kernel has no positions within a directory.
+func seekDirectory(fd int, offset int64, whence int) error {
+	if _, found := directories.Load(fd); !found {
+		return nil
+	}
+	if offset != 0 || whence != 0 {
+		return EINVAL
+	}
+	directories.Delete(fd)
+	return nil
+}
+
 // The kernel follows a symlink in the last component of a path, but then looks
 // for the name of the link next to the target. followLink returns a path whose
 // last component is not a symlink. A trailing slash is kept.
