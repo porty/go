@@ -77,6 +77,25 @@ func truncateFile(path, size uintptr) int {
 	return r
 }
 
+// flock via whole-file fcntl record locks
+//
+//go:nosplit
+func flockFile(fd, how uintptr) int {
+	lock := [4]uintptr{2} // F_UNLCK for the whole file
+	op := how &^ 4
+	if op != 1 && op != 2 && op != 8 {
+		return -22
+	}
+	// Like on Linux, converting a lock releases the old one first.
+	// Otherwise the kernel would wait for it forever.
+	r := native(SC_fcntl, fd, 7, ptr(unsafe.Pointer(&lock)), 0)
+	if r < 0 || op == 8 {
+		return r
+	}
+	lock = [4]uintptr{op - 1}
+	return native(SC_fcntl, fd, 8-how>>2, ptr(unsafe.Pointer(&lock)), 0)
+}
+
 // The special values UTIME_NOW and UTIME_OMIT differ from Linux.
 //
 //go:nosplit
@@ -254,9 +273,13 @@ func fileSyscall(num, a, b, c, d, e, f uintptr) int {
 	case 62: // kill
 		return native(SC_kill, a, b, 0, 0)
 	case 72: // fcntl
-		if b == 1030 {
+		switch b {
+		case 0, 1, 2, 3, 4:
+		case 5, 6, 7: // F_GETLK, F_SETLK, F_SETLKW use the same struct flock
+			b++
+		case 1030:
 			b = 9
-		} else if b > 4 {
+		default:
 			return -38
 		}
 		if b == 4 {
@@ -268,21 +291,7 @@ func fileSyscall(num, a, b, c, d, e, f uintptr) int {
 		}
 		return r
 	case 73: // flock via whole-file fcntl record locks
-		switch b &^ 4 {
-		case 1:
-			p[0] = 0
-		case 2:
-			p[0] = 1
-		case 8:
-			p[0] = 2
-		default:
-			return -22
-		}
-		cmd := uintptr(8)
-		if b&4 != 0 {
-			cmd = 7
-		}
-		return native(SC_fcntl, a, cmd, ptr(unsafe.Pointer(&p)), 0)
+		return flockFile(a, b)
 	case 74, 75: // fsync, fdatasync
 		return native(SC_fsync, a, 0, 0, 0)
 	case 76: // truncate
