@@ -230,3 +230,22 @@ func TestSetCredentials(t *testing.T) {
 	}
 	t.Logf("%s", out)
 }
+
+func TestNanosleep(t *testing.T) {
+	const d = 20 * time.Millisecond
+	left := syscall.NsecToTimespec(int64(d))
+	start := time.Now()
+	for {
+		// A preemption signal may interrupt the sleep.
+		err := syscall.Nanosleep(&left, &left)
+		if err == nil {
+			break
+		}
+		if err != syscall.EINTR {
+			t.Fatal(err)
+		}
+	}
+	if got := time.Since(start); got < d-5*time.Millisecond {
+		t.Errorf("slept for %v, want %v", got, d)
+	}
+}

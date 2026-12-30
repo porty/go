@@ -272,6 +272,11 @@ func fileSyscall(num, a, b, c, d, e, f uintptr) int {
 			return r
 		}
 		return int(b)
+	case 35: // nanosleep
+		p[0] = 1 // CLOCK_MONOTONIC, relative
+		p[1] = a
+		p[2] = b
+		return native(SC_clock_nanosleep, ptr(unsafe.Pointer(&p)), 0, 0, 0)
 	case 39: // getpid
 		return native(SC_getpid, 0, 0, 0, 0)
 	case 56: // clone
