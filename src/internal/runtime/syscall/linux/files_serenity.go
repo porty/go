@@ -289,6 +289,14 @@ func fileSyscall(num, a, b, c, d, e, f uintptr) int {
 		return waitChild(a, b, c)
 	case 62: // kill
 		return native(SC_kill, a, b, 0, 0)
+	case 63: // uname, without the domain name
+		r := native(SC_uname, a, 0, 0, 0)
+		if r == 0 {
+			for i := uintptr(5 * 65); i < 6*65; i++ {
+				*(*byte)(unsafe.Pointer(a + i)) = 0
+			}
+		}
+		return r
 	case 72: // fcntl
 		switch b {
 		case 0, 1, 2, 3, 4:
