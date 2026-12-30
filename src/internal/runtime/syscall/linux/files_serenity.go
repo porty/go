@@ -275,7 +275,8 @@ func fileSyscall(num, a, b, c, d, e, f uintptr) int {
 	case 39: // getpid
 		return native(SC_getpid, 0, 0, 0, 0)
 	case 56: // clone
-		if a&0x1000 != 0 || b != 0 {
+		// Only fork, with or without CLONE_VM and CLONE_VFORK.
+		if a&^0x41ff != 0 || b != 0 {
 			return -38
 		}
 		return native(SC_fork, 0, 0, 0, 0)
