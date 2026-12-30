@@ -49,6 +49,16 @@ func statFile(fd, path, out, flags uintptr) int {
 	return 0
 }
 
+// The kernel follows a symlink in the last component of a path to create,
+// and then uses the name of the link. Callers check for one beforehand.
+//
+//go:nosplit
+func isSymlink(fd, path uintptr) bool {
+	var st [16]uintptr
+	p := [4]uintptr{path, pathLen(path), ptr(unsafe.Pointer(&st)), uint32word(fd)}
+	return native(SC_stat, ptr(unsafe.Pointer(&p)), 0, 0, 0) == 0 && st[2]&0xf000 == 0xa000
+}
+
 //go:nosplit
 func uint32word(v uintptr) uintptr { return uintptr(uint32(v)) }
 
@@ -126,6 +136,9 @@ func fileSyscall(num, a, b, c, d, e, f uintptr) int {
 		p[1] = b
 		p[2] = pathLen(b)
 		p[3] = openFlags(c) | d<<32
+		if c&0xc0 == 0xc0 && isSymlink(a, b) { // O_CREAT|O_EXCL
+			return -17
+		}
 		return native(SC_open, ptr(unsafe.Pointer(&p)), 0, 0, 0)
 	case 3: // close
 		return native(SC_close, a, 0, 0, 0)
@@ -269,6 +282,9 @@ func fileSyscall(num, a, b, c, d, e, f uintptr) int {
 				c = 0x200
 			}
 		}
+		if c&0x200 != 0 && isSymlink(a, b) {
+			return -20
+		}
 		return native(SC_unlink, a, b, pathLen(b), c)
 	case 86, 265: // link, linkat
 		if num == 265 {
@@ -285,6 +301,9 @@ func fileSyscall(num, a, b, c, d, e, f uintptr) int {
 	case 88, 266: // symlink, symlinkat
 		if num == 88 {
 			b, c = currentDir, b
+		}
+		if isSymlink(b, c) {
+			return -17
 		}
 		p[0] = a
 		p[1] = pathLen(a)

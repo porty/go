@@ -274,13 +274,13 @@ func Mknod(path string, mode uint32, dev int) (err error) {
 }
 
 func Open(path string, mode int, perm uint32) (fd int, err error) {
-	return openat(_AT_FDCWD, path, mode|O_LARGEFILE, perm)
+	return openFile(_AT_FDCWD, path, mode|O_LARGEFILE, perm)
 }
 
 //sys	openat(dirfd int, path string, flags int, mode uint32) (fd int, err error)
 
 func Openat(dirfd int, path string, flags int, mode uint32) (fd int, err error) {
-	return openat(dirfd, path, flags|O_LARGEFILE, mode)
+	return openFile(dirfd, path, flags|O_LARGEFILE, mode)
 }
 
 func Pipe(p []int) error {
@@ -309,10 +309,18 @@ func Readlink(path string, buf []byte) (n int, err error) {
 }
 
 func Rename(oldpath string, newpath string) (err error) {
+	oldpath, newpath, err = renamePaths(oldpath, newpath)
+	if err != nil {
+		return err
+	}
 	return Renameat(_AT_FDCWD, oldpath, _AT_FDCWD, newpath)
 }
 
 func Rmdir(path string) error {
+	path, err := rmdirPath(path)
+	if err != nil {
+		return err
+	}
 	return unlinkat(_AT_FDCWD, path, _AT_REMOVEDIR)
 }
 

@@ -14,3 +14,11 @@ func ReadDirent(fd int, buf []byte) (n int, err error) {
 }
 
 func forgetDirectory(fd int) {}
+
+func openFile(dirfd int, path string, flags int, mode uint32) (fd int, err error) {
+	return openat(dirfd, path, flags, mode)
+}
+
+func rmdirPath(path string) (string, error) { return path, nil }
+
+func renamePaths(oldpath, newpath string) (string, string, error) { return oldpath, newpath, nil }
