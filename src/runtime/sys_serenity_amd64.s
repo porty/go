@@ -376,10 +376,32 @@ TEXT threadStart<>(SB),NOSPLIT|NOFRAME,$0
 	CALL	R12
 	INT	$3
 
-// No cgo, vDSO or CPU profiling yet.
-TEXT runtime·sched_getaffinity(SB),NOSPLIT,$0
-	MOVL	$-38, ret+24(FP)
+// Serenity has no system call for the CPU affinity, and threads can run on every
+// CPU. So return a mask with one bit for each CPU that is online. The mask is
+// 8 bytes, which is enough for the 64 CPUs that Serenity supports at most.
+//
+// func sched_getaffinity(pid, len uintptr, buf *byte) int32
+TEXT runtime·sched_getaffinity(SB),NOSPLIT,$0-28
+	MOVL	$SC_sysconf, AX
+	MOVL	$2, DX // _SC_NPROCESSORS_ONLN
+	SYSCALL
+	TESTL	AX, AX
+	JLE	bad
+	MOVL	$64, CX
+	CMPL	AX, CX
+	CMOVLGT	CX, AX
+	SUBL	AX, CX
+	MOVQ	$-1, DX
+	SHRQ	CX, DX
+	MOVQ	buf+16(FP), DI
+	MOVQ	DX, (DI)
+	MOVL	$8, ret+24(FP)
 	RET
+bad:
+	MOVL	$-38, ret+24(FP) // ENOSYS
+	RET
+
+// No cgo, vDSO or CPU profiling yet.
 TEXT runtime·sbrk0(SB),NOSPLIT,$0
 	MOVQ	$0, ret+0(FP)
 	RET
